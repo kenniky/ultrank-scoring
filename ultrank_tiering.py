@@ -45,7 +45,7 @@ MIDPOINT_DEPRECIATION = {
 }
 
 ADDRESS_DEBUG = False
-
+MISC_DEBUG = False
 
 class PotentialMatchWithDqs:
     def __init__(self, tag, id_, points, note, actual_tag='', dqs=0):
@@ -112,6 +112,8 @@ class PlayerValue:
         return '{} (id {}) - {} points [{}]'.format(self.tag, self.id_, self.points,  self.note)
 
     def is_within_timeframe(self, time):
+        if MISC_DEBUG:
+            print(f'{self.start_time} - {self.end_time} vs {time}')
         if self.start_time != None and time < self.start_time:
             return False
         if self.end_time != None and time >= self.end_time:
@@ -152,6 +154,9 @@ class PlayerValueGroup:
     def retrieve_value(self, tournament, invitational=False):
         value_to_return = None
 
+        if MISC_DEBUG:
+            print(self)
+
         for value in self.values:
             if value.is_within_timeframe(tournament.start_time):
                 value_to_return = value
@@ -168,6 +173,9 @@ class PlayerValueGroup:
 
     def match_tag(self, tag):
         return tag.lower() == self.tag.lower() or tag.lower() in self.other_tags
+
+    def __str__(self):
+        return f'Player Value Group: {self.tag} ({self.hex_} {self.id_})'
 
 
 class TournamentTieringResult:
@@ -529,8 +537,9 @@ class Tournament:
                 self.address = geo.reverse('{}, {}'.format(
                     self.lat, self.lng)).raw['address']
                 break
-            except Exception:
+            except Exception as e:
                 print(f'Nominatim error {i}')
+                print(e)
                 pass
 
         # print(self.address)
@@ -547,7 +556,7 @@ class Tournament:
             print(resp)
             raise e
 
-    def calculate_tier(self):
+    def calculate_tier(self, mult_override=None):
         """Calculates point value of event."""
 
         if self.tier != None:
@@ -556,17 +565,20 @@ class Tournament:
         # add things up
         total_score = 0
 
-        # Entrant score
-        best_match = 0
-        best_region = None
+        if mult_override is None:
+            # Entrant score
+            best_match = 0
+            best_region = None
 
-        for region in region_mults:
-            match = region.match(self.address, time=self.start_time)
-            if ADDRESS_DEBUG and match != 0:
-                print('{} {}'.format(match, str(region)))
-            if match > best_match:
-                best_region = region
-                best_match = match
+            for region in region_mults:
+                match = region.match(self.address, time=self.start_time)
+                if ADDRESS_DEBUG and match != 0:
+                    print('{} {}'.format(match, str(region)))
+                if match > best_match:
+                    best_region = region
+                    best_match = match
+        else:
+            best_region = RegionValue(multiplier=mult_override, note='Custom')
 
         if self.start_time > NEW_MULT_SYSTEM_DATE:
             total_score += self.total_entrants
@@ -1026,7 +1038,7 @@ def read_players():
 def read_regions():
     regions = set()
 
-    with open('ultrank_regions.csv', newline='', encoding='utf-8') as regions_file:
+    with open('ultrank_regions.csv', newline='') as regions_file:
         reader = csv.DictReader(regions_file)
 
         for row in reader:
@@ -1050,9 +1062,19 @@ if __name__ == '__main__':
     is_invitational = input('is this an invitational? (y/n) ')
     is_invitational = is_invitational.lower() == 'y' or is_invitational.lower() == 'yes'
 
-    tournament = Tournament(event_slug, is_invitational)
+    custom_mult = input('input custom mult (will override reverse address lookup): ')
+    if custom_mult in ['1', '2', '3']:
+        custom_mult = int(custom_mult)
+    else:
+        if custom_mult != '':
+            print('could not parse, defaulting to no custom mult')
+        custom_mult = None
+    do_region_lookup = custom_mult is None
 
-    result = tournament.calculate_tier()
+
+    tournament = Tournament(event_slug, is_invitational, location=do_region_lookup)
+
+    result = tournament.calculate_tier(mult_override=custom_mult)
     result.write_result()
 
     print()
